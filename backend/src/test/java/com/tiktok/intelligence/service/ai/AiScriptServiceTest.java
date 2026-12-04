@@ -66,7 +66,8 @@ class AiScriptServiceTest {
                 videoRepository,
                 categoryRepository,
                 userRepository,
-                multiProviderAi
+                multiProviderAi,
+                org.springframework.transaction.support.TransactionOperations.withoutTransaction()
         );
         ReflectionTestUtils.setField(aiScriptService, "activeProvider", "mock");
     }
@@ -238,6 +239,35 @@ class AiScriptServiceTest {
         assertThat(response.estimatedDurationSeconds()).isEqualTo(45);
         assertThat(response.requestedDurationSeconds()).isEqualTo(120);
         verify(referenceVideoRepository).save(any());
+    }
+
+    @Test
+    void theAiCallRunsBetweenTransactionsSoItDoesNotHoldADatabaseConnection() {
+        boolean[] inTransaction = {false};
+        List<String> events = new java.util.ArrayList<>();
+        var tracking = new org.springframework.transaction.support.TransactionOperations() {
+            @Override
+            public <T> T execute(org.springframework.transaction.support.TransactionCallback<T> action) {
+                inTransaction[0] = true;
+                events.add("begin");
+                try { return action.doInTransaction(null); }
+                finally { inTransaction[0] = false; events.add("end"); }
+            }
+        };
+        var service = new AiScriptService(List.of(aiClient), scriptRepository, referenceVideoRepository, videoRepository,
+                categoryRepository, userRepository, multiProviderAi, tracking);
+        ReflectionTestUtils.setField(service, "activeProvider", "mock");
+        when(userRepository.findByEmail("creator@example.com")).thenReturn(Optional.of(User.builder().email("creator@example.com").build()));
+        when(aiClient.generateScript(anyString(), any(), any(), anyList(), anyInt())).thenAnswer(i -> {
+            assertThat(inTransaction[0]).as("AI call must not run inside a transaction").isFalse();
+            events.add("ai");
+            return new GeneratedScriptDto("Title", "Audience", "Hook", "Body", "CTA", "Cues", List.of(), 30, "mock");
+        });
+        when(scriptRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        service.generateDirectScript("creator@example.com", new DirectGenerateScriptRequest(null, "Topic", "Audience", "Tone", List.of(), 30));
+
+        assertThat(events).containsExactly("begin", "end", "ai", "begin", "end");
     }
 
     @Test

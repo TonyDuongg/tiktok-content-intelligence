@@ -23,7 +23,8 @@ spring:
     hibernate:
       ddl-auto: update
     show-sql: false
-    open-in-view: true
+    # Off so a slow AI or scraper call never pins a pooled connection for the whole request.
+    open-in-view: false
     properties:
       hibernate:
         format_sql: true
