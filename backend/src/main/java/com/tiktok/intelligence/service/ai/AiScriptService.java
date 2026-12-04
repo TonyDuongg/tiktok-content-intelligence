@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.security.access.AccessDeniedException;
 
 import java.util.ArrayList;
@@ -30,6 +31,7 @@ public class AiScriptService {
     private final CategoryRepository categoryRepository;
     private final UserRepository userRepository;
     private final MultiProviderAiService multiProviderAi;
+    private final TransactionOperations transactions;
 
     @Value("${application.ai.provider:gemini}")
     private String activeProvider;
@@ -104,13 +106,28 @@ public class AiScriptService {
         return script;
     }
 
-    @Transactional
     public ScriptDetailResponse generateDirectScript(String userEmail, DirectGenerateScriptRequest request) {
         return generateDirectScript(userEmail, request, null);
     }
 
-    @Transactional
+    /**
+     * Not transactional on purpose: the AI call can take minutes, so it runs between two short
+     * transactions instead of holding a pooled database connection while waiting.
+     */
     public ScriptDetailResponse generateDirectScript(String userEmail, DirectGenerateScriptRequest request, AiSelection selection) {
+        GenerationInput input = transactions.execute(status -> loadGenerationInput(userEmail, request));
+
+        GeneratedScriptDto generated = selection == null ? getActiveClient().generateScript(
+                input.contentBrief(), request.targetAudience(), request.tone(), input.referenceVideos(), request.durationSeconds())
+                : multiProviderAi.generate(selection, input.contentBrief(), request.targetAudience(), request.tone(), input.referenceVideos(), request.durationSeconds());
+
+        return transactions.execute(status -> saveGeneratedScript(input, request, generated));
+    }
+
+    private record GenerationInput(User user, Category category, String contentBrief, List<TikTokVideo> referenceVideos) {}
+
+    // Validate everything before spending a paid AI request.
+    private GenerationInput loadGenerationInput(String userEmail, DirectGenerateScriptRequest request) {
         User user = userRepository.findByEmail(userEmail)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + userEmail));
 
@@ -130,14 +147,13 @@ public class AiScriptService {
                 throw new ResourceNotFoundException("Some reference videos no longer exist. Select them again.");
             }
         }
+        return new GenerationInput(user, category, contentBrief, referenceVideos);
+    }
 
-        GeneratedScriptDto generated = selection == null ? getActiveClient().generateScript(
-                contentBrief, request.targetAudience(), request.tone(), referenceVideos, request.durationSeconds())
-                : multiProviderAi.generate(selection, contentBrief, request.targetAudience(), request.tone(), referenceVideos, request.durationSeconds());
-
+    private ScriptDetailResponse saveGeneratedScript(GenerationInput input, DirectGenerateScriptRequest request, GeneratedScriptDto generated) {
         AiScript script = AiScript.builder()
-                .user(user)
-                .category(category)
+                .user(input.user())
+                .category(input.category())
                 .title(generated.title())
                 .targetAudience(generated.targetAudience())
                 .hook3s(generated.hook3s())
@@ -153,7 +169,7 @@ public class AiScriptService {
 
         script = scriptRepository.save(script);
         List<ScriptReferenceVideo> references = new ArrayList<>();
-        for (TikTokVideo video : referenceVideos) {
+        for (TikTokVideo video : input.referenceVideos()) {
             references.add(referenceVideoRepository.save(ScriptReferenceVideo.builder()
                     .script(script)
                     .video(video)

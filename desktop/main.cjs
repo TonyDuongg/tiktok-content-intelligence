@@ -3,7 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
-const { PROVIDERS, DEFAULT_SETTINGS, mergeSettings, encodeSettings, decodeSettings, backendEnvironment, canOpenExternal } = require('./lib.cjs');
+const { randomBytes } = require('node:crypto');
+const { PROVIDERS, DEFAULT_SETTINGS, mergeSettings, encodeSettings, decodeSettings, backendEnvironment, secretValues, canOpenExternal } = require('./lib.cjs');
 const { resolveRuntimeDirectory } = require('./windows-runtime.cjs');
 
 app.setName('Creator Studio');
@@ -13,7 +14,7 @@ app.setPath('userData', process.env.CREATOR_STUDIO_DATA_DIR
 const dataDirectory = app.getPath('userData');
 const settingsFile = path.join(dataDirectory, 'settings.json');
 const runtime = app.isPackaged ? process.resourcesPath : path.join(__dirname, '.runtime');
-let mainWindow, preferences, backend, origin, settings = { ...DEFAULT_SETTINGS };
+let mainWindow, preferences, backend, origin, accessToken, settings = { ...DEFAULT_SETTINGS };
 let quitting = false, restarting = false, busy = false;
 let unreadableSettings = false;
 
@@ -62,6 +63,11 @@ function updateMenu() {
   ]));
 }
 
+// Requests from the main process to the local service must carry the per-launch token.
+function backendFetch(route, options = {}) {
+  return fetch(`${origin}${route}`, { ...options, headers: { ...options.headers, 'X-Desktop-Token': accessToken } });
+}
+
 function freePort(preferred) {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -90,7 +96,7 @@ async function stopBackend() {
   if (!child) return;
   if (child.exitCode !== null || child.signalCode) { backend = null; return; }
   const exited = new Promise((resolve) => child.once('exit', resolve));
-  try { await fetch(`${origin}/actuator/shutdown`, { method: 'POST', signal: AbortSignal.timeout(3000) }); } catch { /* It may still be starting. */ }
+  try { await backendFetch('/actuator/shutdown', { method: 'POST', signal: AbortSignal.timeout(3000) }); } catch { /* It may still be starting. */ }
   let timer;
   await Promise.race([exited, new Promise((resolve) => { timer = setTimeout(resolve, 9000); })]);
   clearTimeout(timer);
@@ -102,8 +108,11 @@ async function stopBackend() {
 }
 
 async function startBackend() {
+  // The port stays stable so the page's local storage (drafts, AI choice) survives restarts;
+  // the token, not the port, is what keeps other programs and websites out.
   const port = await choosePort();
   origin = `http://127.0.0.1:${port}`;
+  accessToken = randomBytes(32).toString('base64url');
   const resolvedRuntime = resolveRuntimeDirectory(runtime, app.getPath('temp'));
   const java = path.join(resolvedRuntime, 'java', 'bin', 'java.exe');
   const jar = path.join(runtime, 'backend.jar');
@@ -119,13 +128,13 @@ async function startBackend() {
   // absolute JAR arguments. Resolve the ASCII filename from its native working directory.
   const child = spawn(java, ['-Xmx512m', '-jar', 'backend.jar', `--server.port=${port}`,
     '--spring.config.import=', `--application.desktop.origin=${origin}`], {
-    cwd: resolvedRuntime, env: backendEnvironment(process.env, settings, dataDirectory), windowsHide: true,
+    cwd: resolvedRuntime, env: backendEnvironment(process.env, settings, dataDirectory, accessToken), windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   backend = child;
   let spawnError;
   // Provider error URLs may contain credentials; scrub complete lines before writing logs.
-  const secrets = [settings.geminiKey, settings.rapidApiKey].filter(Boolean);
+  const secrets = [...secretValues(settings), accessToken];
   for (const stream of [child.stdout, child.stderr]) {
     let pending = '';
     const redact = (value) => secrets.reduce((line, key) => line.replaceAll(key, '[redacted]'), value);
@@ -149,7 +158,7 @@ async function startBackend() {
     if (spawnError || child.exitCode !== null) throw new Error('Unable to start the local service. Check the logs in the data folder.');
     if (quitting) return;
     try {
-      const response = await fetch(`${origin}/actuator/health`, { signal: AbortSignal.timeout(1500) });
+      const response = await backendFetch('/actuator/health', { signal: AbortSignal.timeout(1500) });
       if (response.ok && (await response.json()).status === 'UP') {
         await mainWindow.loadURL(origin);
         if (!mainWindow.isVisible()) mainWindow.show();
@@ -199,7 +208,7 @@ ipcMain.handle('settings:models', async (event, input) => {
     const next = mergeSettings({ provider: input?.provider, [`${input?.provider}Key`]: input?.apiKey }, settings);
     const key = input?.clear === true ? '' : next[`${next.provider}Key`];
     if (!key) return { error: 'Enter an API key before loading models.' };
-    const response = await fetch(`${origin}/api/v1/ai/models`, { method: 'POST', signal: AbortSignal.timeout(90000),
+    const response = await backendFetch('/api/v1/ai/models', { method: 'POST', signal: AbortSignal.timeout(90000),
       headers: { 'Content-Type': 'application/json', 'X-AI-Provider': next.provider, 'X-AI-Key': key } });
     const result = await response.json();
     return response.ok && result.success ? { models: result.data } : { error: result.message || 'Unable to load models. Try again.' };
@@ -249,6 +258,11 @@ else {
     secureWindow(mainWindow, true);
     const session = mainWindow.webContents.session;
     session.setPermissionRequestHandler((_webContents, permission, callback) => callback(permission === 'clipboard-sanitized-write'));
+    session.webRequest.onBeforeSendHeaders((details, callback) => {
+      if (origin && accessToken && details.url.startsWith(`${origin}/`)) {
+        callback({ requestHeaders: { ...details.requestHeaders, 'X-Desktop-Token': accessToken } });
+      } else callback({});
+    });
     session.webRequest.onHeadersReceived((details, callback) => {
       if (origin && details.url.startsWith(`${origin}/`)) {
         callback({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': ["default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'self'"] } });

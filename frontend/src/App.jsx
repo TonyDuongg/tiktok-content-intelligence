@@ -4,6 +4,7 @@ import {
   Archive,
   Bookmark,
   Check,
+  CircleAlert,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -79,7 +80,7 @@ export default function App() {
   const [generateError, setGenerateError] = useState("");
   const [pending, setPending] = useState(null);
   const [actionError, setActionError] = useState("");
-  const [toast, setToast] = useState("");
+  const [toast, setToast] = useState(null);
   const toastTimer = useRef();
   const previewRef = useRef(null);
   const generationLock = useRef(false);
@@ -110,10 +111,10 @@ export default function App() {
     void window.creatorDesktop?.setBusy(generating || channelLoading).catch(() => {});
   }, [generating, channelLoading]);
 
-  const notify = useCallback((message) => {
+  const notify = useCallback((message, tone = "success") => {
     clearTimeout(toastTimer.current);
-    setToast(message);
-    toastTimer.current = setTimeout(() => setToast(""), 4000);
+    setToast({ message, tone });
+    toastTimer.current = setTimeout(() => setToast(null), tone === "success" ? 4000 : 7000);
   }, []);
 
   const loadSavedChannels = useCallback(async (signal) => {
@@ -531,7 +532,7 @@ export default function App() {
           </nav>
           {(
             <button className="button subtle desktop-settings" aria-label="Settings" disabled={generating || channelLoading}
-              onClick={() => window.creatorDesktop ? window.creatorDesktop.openSettings().catch(() => notify("Unable to open settings. Try again.")) : setAiSettingsOpen(true)}>
+              onClick={() => window.creatorDesktop ? window.creatorDesktop.openSettings().catch(() => notify("Unable to open settings. Try again.", "error")) : setAiSettingsOpen(true)}>
               <Settings size={18} /> <span className="desktop-settings-label">Settings</span>
             </button>
           )}
@@ -926,7 +927,7 @@ export default function App() {
                     >
                       {[10, 20, 50].map((n) => (
                         <option key={n} value={n}>
-                          {n} video
+                          {n} videos
                         </option>
                       ))}
                     </select>
@@ -1039,7 +1040,7 @@ export default function App() {
                       <div className="video-description">
                         <h3>{video.caption || "Untitled video"}</h3>
                         <div className="meta">
-                          <span>{video.durationSeconds ?? "—"} sec</span>
+                          {video.durationSeconds != null && <span>{video.durationSeconds} sec</span>}
                           <span>{formatDate(video.videoPublishedAt)}</span>
                           {safeVideoUrl(video.videoUrl) && (
                             <a
@@ -1190,12 +1191,14 @@ export default function App() {
                         : `Estimated ${formatDuration(item.estimatedDurationSeconds)}`}
                     </span>
                   </div>
-                  <button
-                    className="script-title-button"
-                    onClick={() => openScript(item)}
-                  >
-                    <h2>{item.title}</h2>
-                  </button>
+                  <h2 className="script-title">
+                    <button
+                      className="script-title-button"
+                      onClick={() => openScript(item)}
+                    >
+                      {item.title}
+                    </button>
+                  </h2>
                   <p className="muted audience-summary">
                     {item.targetAudience}
                   </p>
@@ -1211,8 +1214,8 @@ export default function App() {
                         className="icon-button"
                         aria-label={
                           item.status === "FAVORITE"
-                            ? `Remove favorite ${item.title}`
-                            : `Favorites ${item.title}`
+                            ? `Remove ${item.title} from favorites`
+                            : `Add ${item.title} to favorites`
                         }
                         aria-pressed={item.status === "FAVORITE"}
                         disabled={pending !== null}
@@ -1292,16 +1295,16 @@ export default function App() {
       {aiSettingsOpen && <AiSettings connection={aiConnection} workspace={workspace} onClose={() => setAiSettingsOpen(false)} onSave={connection => {
         setAiConnection(connection); setAiSettingsOpen(false);
         try { saveAiChoice(connection); notify("AI settings applied. Keys stay in this tab until you reload."); }
-        catch { notify("AI settings applied for this tab. Model choices could not be saved."); }
+        catch { notify("AI settings applied for this tab. Model choices could not be saved.", "warning"); }
       }} />}
       <div className="toast-region" role="status" aria-live="polite">
         {toast && (
-          <div className="toast">
-            <Check size={18} />
-            <span>{toast}</span>
+          <div className={`toast toast-${toast.tone}`}>
+            {toast.tone === "success" ? <Check size={18} aria-hidden="true" /> : <CircleAlert size={18} aria-hidden="true" />}
+            <span>{toast.message}</span>
             <button
               className="icon-button"
-              onClick={() => setToast("")}
+              onClick={() => setToast(null)}
               aria-label="Dismiss notification"
             >
               <X size={15} />

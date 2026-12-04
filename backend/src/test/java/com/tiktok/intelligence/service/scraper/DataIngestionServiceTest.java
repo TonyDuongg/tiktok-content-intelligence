@@ -60,7 +60,8 @@ class DataIngestionServiceTest {
                 videoRepository,
                 categoryRepository,
                 s3StorageService,
-                observationRepository
+                observationRepository,
+                org.springframework.transaction.support.TransactionOperations.withoutTransaction()
         );
         org.springframework.test.util.ReflectionTestUtils.setField(dataIngestionService, "archiveEnabled", true);
     }

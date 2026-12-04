@@ -10,7 +10,8 @@ spring:
   jpa:
     hibernate:
       ddl-auto: update
-    open-in-view: true
+    # Off so a slow AI or scraper call never pins a pooled connection for the whole request.
+    open-in-view: false
   h2:
     console:
       enabled: false
@@ -33,6 +34,9 @@ logging:
   level:
     com.tiktok.intelligence: INFO
 application:
+  desktop:
+    # Required: the desktop shell generates a fresh token on every launch.
+    access-token: ${DESKTOP_ACCESS_TOKEN}
   aws:
     archive-enabled: false
     sqs:
