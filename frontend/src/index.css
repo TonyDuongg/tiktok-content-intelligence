@@ -280,7 +280,19 @@ fieldset {
   background: var(--surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius);
-  padding: var(--space-6);
+  --panel-padding: var(--space-6);
+  padding: var(--panel-padding);
+}
+/* Keep Generate visible while the brief scrolls; the desktop shell pins it with its own layout. */
+.app-shell:not(.desktop-mode) .brief-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 0 calc(var(--panel-padding) * -1) calc(var(--panel-padding) * -1);
+  padding: var(--space-4) var(--panel-padding) var(--panel-padding);
+  background: var(--surface);
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0 0 var(--radius) var(--radius);
 }
 .panel-heading {
   display: flex;
@@ -727,7 +739,7 @@ textarea:focus {
 }
 .channel-fields {
   display: grid;
-  grid-template-columns: minmax(240px, 1.5fr) minmax(180px, 1fr) 128px auto;
+  grid-template-columns: minmax(240px, 1.5fr) minmax(180px, 1fr) 148px auto;
   gap: var(--space-4);
   align-items: end;
 }
@@ -906,18 +918,20 @@ dd {
   grid-column: 1;
   grid-row: 3;
 }
-.script-title-button {
+.script-title {
   grid-column: 1;
   grid-row: 1;
+  font-size: 1.125rem;
+  text-wrap: auto;
+  font-weight: 500;
+}
+.script-title-button {
   text-align: start;
   background: transparent;
   border: 0;
   padding: 0;
-}
-.script-title-button h2 {
-  font-size: 1.125rem;
-  text-wrap: auto;
-  font-weight: 500;
+  font: inherit;
+  color: inherit;
 }
 .script-title-button:hover {
   text-decoration: underline;
@@ -977,11 +991,17 @@ dd {
   font-size: var(--type-small);
   pointer-events: auto;
 }
+.toast-error {
+  background: var(--error);
+}
+.toast-warning {
+  background: var(--warning);
+}
 .toast .icon-button {
   color: inherit;
 }
 .toast .icon-button:hover {
-  background: #3c434e;
+  background: #ffffff2e;
 }
 .spin {
   animation: spin 1s linear infinite;
@@ -1000,7 +1020,7 @@ dd {
     margin-inline: auto 0;
   }
   .channel-fields {
-    grid-template-columns: minmax(220px, 1fr) minmax(180px, 1fr) 128px;
+    grid-template-columns: minmax(220px, 1fr) minmax(180px, 1fr) 148px;
   }
   .channel-fields > .button {
     grid-column: 1 / -1;
@@ -1090,7 +1110,7 @@ dd {
     font-size: 1.5rem;
   }
   .panel {
-    padding: var(--space-5);
+    --panel-padding: var(--space-5);
   }
   .label-row {
     flex-wrap: wrap;
@@ -1122,7 +1142,7 @@ dd {
     margin-inline-start: 30px;
   }
   .channel-fields {
-    grid-template-columns: minmax(0, 1fr) 108px;
+    grid-template-columns: minmax(0, 1fr);
   }
   .username-field {
     grid-column: 1 / -1;
