@@ -39,17 +39,22 @@ async function decodeSettings(record, crypto) {
   else for (const id of PROVIDERS) input[`${id}Key`] = await decrypt(record.keys?.[id]);
   return mergeSettings(input);
 }
-function backendEnvironment(base, settings, dataDirectory) {
+function backendEnvironment(base, settings, dataDirectory, accessToken) {
+  if (typeof accessToken !== 'string' || accessToken.length < 32) throw new Error('A desktop access token is required.');
   const env = { ...base };
   for (const key of Object.keys(env)) {
     if (/^(SPRING_|APPLICATION_|AWS_|AI_|GEMINI_|OPENAI_|ANTHROPIC_|XAI_|RAPIDAPI_|SCRAPER_|VITE_|SERVER_|MANAGEMENT_|LOGGING_)/.test(key)
-      || ['DEBUG', 'TRACE', 'LOCAL_DATABASE_URL', 'S3_ARCHIVE_ENABLED', 'SQS_WORKER_ENABLED', 'JAVA_HOME', 'JRE_HOME', 'CLASSPATH', 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS', 'JWT_SECRET_KEY'].includes(key)) delete env[key];
+      || ['DEBUG', 'TRACE', 'LOCAL_DATABASE_URL', 'S3_ARCHIVE_ENABLED', 'SQS_WORKER_ENABLED', 'DESKTOP_ACCESS_TOKEN', 'JAVA_HOME', 'JRE_HOME', 'CLASSPATH', 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS', 'JWT_SECRET_KEY'].includes(key)) delete env[key];
   }
   for (const id of PROVIDERS) { env[`${id.toUpperCase()}_MODEL`] = settings.models[id]; env[`${id.toUpperCase()}_API_KEY`] = settings[`${id}Key`]; }
   return { ...env, SPRING_PROFILES_ACTIVE: 'desktop', SPRING_OUTPUT_ANSI_ENABLED: 'never',
     LOCAL_DATABASE_URL: `jdbc:h2:file:${path.join(dataDirectory, 'data', 'creator-studio').replaceAll('\\', '/')};MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_ON_EXIT=FALSE`,
     AI_PROVIDER: settings.provider, SCRAPER_PROVIDER: 'rapidapi', RAPIDAPI_KEY: settings.rapidApiKey,
-    S3_ARCHIVE_ENABLED: 'false', SQS_WORKER_ENABLED: 'false' };
+    S3_ARCHIVE_ENABLED: 'false', SQS_WORKER_ENABLED: 'false', DESKTOP_ACCESS_TOKEN: accessToken };
+}
+// Every credential the backend could echo into its logs (for example inside provider error URLs).
+function secretValues(settings) {
+  return [...PROVIDERS.map(id => settings[`${id}Key`]), settings.rapidApiKey].filter(Boolean);
 }
 function canOpenExternal(value) {
   try {
@@ -59,4 +64,4 @@ function canOpenExternal(value) {
       && (isProject || ['tiktok.com', 'aistudio.google.com', 'platform.openai.com', 'console.anthropic.com', 'platform.claude.com', 'console.x.ai', 'rapidapi.com'].some(host => url.hostname === host || url.hostname.endsWith(`.${host}`)));
   } catch { return false; }
 }
-module.exports = { PROVIDERS, DEFAULT_SETTINGS, mergeSettings, encodeSettings, decodeSettings, backendEnvironment, canOpenExternal };
+module.exports = { PROVIDERS, DEFAULT_SETTINGS, mergeSettings, encodeSettings, decodeSettings, backendEnvironment, secretValues, canOpenExternal };

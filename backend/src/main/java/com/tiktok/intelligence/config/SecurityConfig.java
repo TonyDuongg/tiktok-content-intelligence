@@ -11,6 +11,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.web.filter.CorsFilter;
 
 import java.util.List;
 
@@ -19,6 +20,9 @@ import java.util.List;
 public class SecurityConfig {
     @Value("${application.desktop.origin:}")
     private String desktopOrigin;
+
+    @Value("${application.desktop.access-token:}")
+    private String desktopAccessToken;
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -30,6 +34,9 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll());
+        if (desktopAccessToken != null && !desktopAccessToken.isBlank()) {
+            http.addFilterBefore(new DesktopAccessTokenFilter(desktopAccessToken), CorsFilter.class);
+        }
 
         return http.build();
     }
